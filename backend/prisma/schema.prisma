@@ -1,0 +1,301 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+  ANALYST
+  MANAGER
+  EDUCATOR
+  VIEWER
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+}
+
+enum OtpPurpose {
+  LOGIN
+  SIGNUP
+  FORGOT_PASSWORD
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ModelType {
+  SUPERVISED
+  UNSUPERVISED
+  TIMESERIES
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model User {
+  id              String                 @id @default(uuid()) @db.Uuid
+  email           String                 @unique @db.VarChar(320)
+  name            String                 @db.VarChar(120)
+  role            UserRole               @default(ANALYST)
+  avatar          String?                @db.VarChar(16)
+  passwordHash    String?
+  googleSub       String?                @unique
+  isEmailVerified Boolean                @default(false)
+  lastLoginAt     DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  oauthIdentities OAuthIdentity[]
+  otpCodes        OtpCode[]
+  jobs            DatasetJob[]
+  trainingRuns    TrainingRun[]
+  dashboards      DashboardProject[]
+  shares          DashboardShare[]
+  chatSessions    DashboardChatSession[]
+}
+
+model OAuthIdentity {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @db.Uuid
+  provider       AuthProvider
+  providerUserId String
+  email          String?      @db.VarChar(320)
+  accessToken    String?
+  refreshToken   String?
+  idToken        String?
+  expiresAt      DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+model OtpCode {
+  id          String     @id @default(uuid()) @db.Uuid
+  userId      String?    @db.Uuid
+  email       String     @db.VarChar(320)
+  purpose     OtpPurpose
+  codeHash    String     @db.VarChar(128)
+  attempts    Int        @default(0)
+  expiresAt   DateTime
+  resendAfter DateTime?
+  consumedAt  DateTime?
+  createdAt   DateTime   @default(now())
+  user        User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([email, purpose])
+  @@index([expiresAt])
+  @@index([userId])
+}
+
+model DatasetJob {
+  id                       String                 @id @default(uuid()) @db.Uuid
+  externalJobId            String                 @unique @db.Uuid
+  userId                   String?                @db.Uuid
+  filename                 String
+  uploadPath               String?
+  status                   JobStatus              @default(QUEUED)
+  progress                 Int                    @default(0)
+  step                     String                 @default("Queued")
+  cleanedFilename          String?
+  cleanedPath              String?
+  error                    String?
+  bestModelName            String?
+  bestModelAccuracy        Float?
+  analysisRefreshAttempted Boolean                @default(false)
+  createdAt                DateTime               @default(now())
+  updatedAt                DateTime               @updatedAt
+  user                     User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  cleaningSummary          CleaningSummary?
+  trainingRuns             TrainingRun[]
+  dashboards               DashboardProject[]
+  shares                   DashboardShare[]
+  chatSessions             DashboardChatSession[]
+
+  @@index([userId])
+  @@index([status, createdAt])
+}
+
+model CleaningSummary {
+  id                         String     @id @default(uuid()) @db.Uuid
+  datasetJobId               String     @unique @db.Uuid
+  rowsProcessed              Int        @default(0)
+  columnsDetected            Int        @default(0)
+  columnsDropped             String[]   @default([])
+  duplicatesRemoved          Int        @default(0)
+  nullsFilled                Int        @default(0)
+  dateColumnsStandardized    String[]   @default([])
+  numericColumnsStandardized String[]   @default([])
+  textColumnsTrimmed         String[]   @default([])
+  outliersFlagged            Json?
+  columnNames                String[]   @default([])
+  aiAnalysis                 Json?
+  message                    String     @default("")
+  createdAt                  DateTime   @default(now())
+  updatedAt                  DateTime   @updatedAt
+  datasetJob                 DatasetJob @relation(fields: [datasetJobId], references: [id], onDelete: Cascade)
+}
+
+model TrainingRun {
+  id                String                @id @default(uuid()) @db.Uuid
+  datasetJobId      String                @db.Uuid
+  userId            String?               @db.Uuid
+  modelType         ModelType
+  targetLabel       String?
+  bestModelName     String?
+  bestModelAccuracy Float?
+  startedAt         DateTime              @default(now())
+  completedAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  datasetJob        DatasetJob            @relation(fields: [datasetJobId], references: [id], onDelete: Cascade)
+  user              User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
+  modelResults      TrainingModelResult[]
+
+  @@index([datasetJobId])
+  @@index([userId])
+}
+
+model TrainingModelResult {
+  id            String      @id @default(uuid()) @db.Uuid
+  trainingRunId String      @db.Uuid
+  name          String
+  accuracy      Float       @default(0)
+  status        String      @default("done")
+  rank          Int?
+  metrics       Json?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  trainingRun   TrainingRun @relation(fields: [trainingRunId], references: [id], onDelete: Cascade)
+
+  @@unique([trainingRunId, name])
+  @@index([trainingRunId])
+}
+
+model DashboardProject {
+  id             String                 @id @default(uuid()) @db.Uuid
+  userId         String?                @db.Uuid
+  datasetJobId   String?                @db.Uuid
+  title          String                 @default("Dashboard")
+  modelType      ModelType?
+  selectedModel  String?
+  selectedModels String[]               @default([])
+  chartTheme     String?
+  stylingBgColor String?
+  stateVersion   Int                    @default(1)
+  isArchived     Boolean                @default(false)
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  user           User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  datasetJob     DatasetJob?            @relation(fields: [datasetJobId], references: [id], onDelete: SetNull)
+  widgets        DashboardWidget[]
+  shares         DashboardShare[]
+  chatSessions   DashboardChatSession[]
+
+  @@index([userId])
+  @@index([datasetJobId])
+}
+
+model DashboardWidget {
+  id              String           @id @default(uuid()) @db.Uuid
+  projectId       String           @db.Uuid
+  widgetId        Int?
+  type            String
+  title           String?
+  size            String?
+  layoutX         Int?
+  layoutY         Int?
+  layoutW         Int?
+  layoutH         Int?
+  heightPx        Int?
+  displayOrder    Int?
+  explanation     String?
+  payload         Json?
+  style           Json?
+  insightOverride String[]         @default([])
+  imageUrl        String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  project         DashboardProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, widgetId])
+  @@index([projectId])
+  @@index([projectId, displayOrder])
+}
+
+model DashboardShare {
+  id           String            @id @default(uuid()) @db.Uuid
+  shareId      String            @unique @default(uuid()) @db.Uuid
+  projectId    String?           @db.Uuid
+  datasetJobId String?           @db.Uuid
+  createdById  String?           @db.Uuid
+  state        Json
+  expiresAt    DateTime?
+  viewCount    Int               @default(0)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  project      DashboardProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  datasetJob   DatasetJob?       @relation(fields: [datasetJobId], references: [id], onDelete: SetNull)
+  createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([datasetJobId])
+  @@index([createdById])
+}
+
+model DashboardChatSession {
+  id             String                 @id @default(uuid()) @db.Uuid
+  projectId      String?                @db.Uuid
+  datasetJobId   String?                @db.Uuid
+  userId         String?                @db.Uuid
+  title          String?
+  modelType      ModelType?
+  selectedModel  String?
+  selectedModels String[]               @default([])
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  project        DashboardProject?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  datasetJob     DatasetJob?            @relation(fields: [datasetJobId], references: [id], onDelete: SetNull)
+  user           User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  messages       DashboardChatMessage[]
+
+  @@index([projectId])
+  @@index([datasetJobId])
+  @@index([userId])
+}
+
+model DashboardChatMessage {
+  id        String               @id @default(uuid()) @db.Uuid
+  sessionId String               @db.Uuid
+  role      ChatRole             @default(USER)
+  question  String?
+  answer    String?
+  content   String?
+  metadata  Json?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  session   DashboardChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
+
+model PlayingWithNeon {
+  id    Int    @id @default(autoincrement())
+  name  String
+  value Float? @db.Real
+
+  @@map("playing_with_neon")
+}
